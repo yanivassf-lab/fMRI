@@ -76,6 +76,11 @@ class PipelineApp:
         base_dir = os.path.join(self.args.output_dir, f'2_ml_{self.args.pc_str}')
         align_dir = os.path.join(self.args.output_dir, f'1_align_signals')
         test_dir = os.path.join(self.args.output_dir, f'3_ml_test_{self.args.pc_str}') if with_test else None
+        movement_cache = None
+        if self.args.extra_features_set == 0 and not with_test:
+            cache_name = ("processed_raw_data_cache.joblib" if self.args.use_raw_data else
+                          f"recoverd_pcs_0-{self.args.n_pcs - 1}_data_cache.joblib")
+            movement_cache = os.path.join(self.args.cache_file_pardir, cache_name)
         stat = Statistics(
             base_dir,
             align_dir,
@@ -83,6 +88,7 @@ class PipelineApp:
             extra_features_set=self.args.extra_features_set,
             n_windows_per_exp=self.args.n_windows_per_exp,
             test_directory=test_dir,
+            movement_cache=movement_cache,
         )
         stat.create_summary_files()
 

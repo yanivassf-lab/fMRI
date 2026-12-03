@@ -20,9 +20,11 @@ class Statistics():
         extra_features_set=1,
         n_windows_per_exp=6,
         test_directory=None,
+        movement_cache=None,
     ):
         """
         base_directory: the 2_ml_<pc> folder (training reports, saved models).
+        movement_cache: the training cache with the two movement lengths for Set 0.
         test_directory: the 3_ml_test_<pc> folder (test reports). When given
             (mode 'stat-test'), the summary is written under the test folder and
             includes the test-set columns; otherwise (mode 'stat') it is written
@@ -30,6 +32,7 @@ class Statistics():
         """
         self.base_directory = base_directory
         self.align_dir = align_dir
+        self.movement_cache = movement_cache
         self.test_directory = test_directory
         root = test_directory if test_directory else base_directory
         self.output_directory = os.path.join(root, "global_summary")
@@ -804,6 +807,7 @@ class Statistics():
             pc_str=self.pc_num,
             extra_features_set=self.extra_features_set,
             n_windows_per_exp=self.n_windows_per_exp,
+            movement_cache=self.movement_cache,
         )
         if roi_df is not None and not roi_df.empty:
             top_per_model = (

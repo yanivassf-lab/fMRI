@@ -476,6 +476,7 @@ class ROIImportanceAnalyzer:
         n_windows_per_exp=6,
         top_n=15,
         atlas_labels=None,
+        movement_cache=None,
     ):
         self.base_directory = base_directory
         self.output_directory = output_directory
@@ -496,12 +497,12 @@ class ROIImportanceAnalyzer:
         # Movement timing (attempt to auto-load from existing processed data cache)
         self.mov1_times = None
         self.mov2_times = None
-        try:
-            self._try_load_mov_times()
-        except Exception:
-            # non-fatal: if load fails we continue without movement timing
-            self.mov1_times = None
-            self.mov2_times = None
+        if self.extra_features_set == FeatureLayout.FEATURE_SET0:
+            self._try_load_mov_times(movement_cache)
+            if self.mov1_times is None:
+                warnings.warn(f"Set 0 movement timing unavailable for {base_directory}. "
+                              f"Expected training cache: {movement_cache or base_directory}. "
+                              "Only joint ROI importance can be calculated.")
 
     def _latest_model_path(self, pair_dir, model):
         if self.pc_str:
@@ -599,6 +600,7 @@ class ROIImportanceAnalyzer:
                     except Exception:
                         mov1_tp = None
 
+
                     if mov1_tp is not None:
                         # movement 1: timepoint < mov1_tp ; movement 2: timepoint >= mov1_tp
                         for mov_idx, condition in ((1, meta_time < mov1_tp), (2, meta_time >= mov1_tp)):
@@ -608,9 +610,10 @@ class ROIImportanceAnalyzer:
                                 sel = condition
                             try:
                                 exp_scores = layout.aggregate_to_roi(full_imp, selected_mask=sel, method="mean_abs")
-                            except Exception:
-                                exp_scores = np.zeros(layout.n_regions, dtype=float)
-
+                            except Exception as exc:
+                                warnings.warn(f"Skipping the Set 0 movement maps for {model_path}: {exc}")
+                                rows_by_exp.clear()
+                                break
                             exp_rows = []
                             order_exp = np.argsort(exp_scores)[::-1]
                             for rank, roi_idx in enumerate(order_exp, start=1):
@@ -659,28 +662,30 @@ class ROIImportanceAnalyzer:
         # Return combined rows and any per-experiment rows (if computed)
         return rows, rows_by_exp
 
-    def _try_load_mov_times(self):
+
+
+
+    def _try_load_mov_times(self, movement_cache=None):
         """Attempt to auto-load movement timing (mov1_times, mov2_times) from existing cache files.
 
-        Looks for common cache filenames and any .joblib/.pkl under base_directory. If a cache file
-        contains a tuple/list with mov1/mov2 at indices 2 and 3 (as produced by build_signals_from_files),
-        those values are used.
+        Read the training cache for this run. Also allow the same filename in the ML
+        output folders. Standalone calls can discover legacy timing files there.
         """
-        try:
-            import joblib
-        except Exception:
-            return
+        import joblib
 
-        candidates = []
-        # common explicit names
-        candidates.append(os.path.join(self.base_directory, "processed_raw_data_cache.joblib"))
-        candidates.append(os.path.join(self.base_directory, "processed_raw_data_cache.pkl"))
-        candidates.append(os.path.join(self.base_directory, "global_summary", "processed_raw_data_cache.joblib"))
-        candidates.append(os.path.join(self.base_directory, "global_summary", "processed_raw_data_cache.pkl"))
-
-        # recursive search for any .joblib or .pkl under base_directory (may be many files)
-        for ext in ("*.joblib", "*.pkl"):
-            candidates.extend(glob.glob(os.path.join(self.base_directory, "**", ext), recursive=True))
+        if movement_cache is not None:
+            cache_name = os.path.basename(movement_cache)
+            candidates = [movement_cache, os.path.join(self.base_directory, cache_name),
+                          os.path.join(self.output_directory, cache_name)]
+        else:
+            candidates = []
+            for parent in [self.base_directory, os.path.join(self.base_directory, "global_summary")]:
+                for ext in [".joblib", ".pkl"]:
+                    candidates.append(os.path.join(parent, "processed_raw_data_cache" + ext))
+            for ext in ("*.joblib", "*.pkl"):
+                candidates.extend(p for p in glob.iglob(os.path.join(self.base_directory, "**", ext), recursive=True)
+                                  if not os.path.basename(p).startswith("best_model_pipeline_")
+                                  and "_test" not in os.path.basename(p))
 
         seen = set()
         for c in candidates:
@@ -690,7 +695,7 @@ class ROIImportanceAnalyzer:
             if not os.path.exists(c):
                 continue
             try:
-                payload = joblib.load(c)
+                payload = joblib.load(c, mmap_mode="r")
             except Exception:
                 continue
             # tuple/list convention: (data_dict/..., atlas_labels, mov1_times, mov2_times)
@@ -698,7 +703,7 @@ class ROIImportanceAnalyzer:
                 try:
                     m1 = payload[2]
                     m2 = payload[3]
-                    if (isinstance(m1, (int, float)) or (isinstance(m1, (list, tuple)) and len(m1) > 0)):
+                    if (isinstance(m1, (int, float, np.integer)) or (isinstance(m1, (list, tuple)) and len(m1) > 0)):
                         # if scalar or list, pick scalar
                         if isinstance(m1, (list, tuple)):
                             m1_val = int(m1[0])
@@ -856,6 +861,7 @@ def summarize_roi_importance(
     extra_features_set=None,
     n_windows_per_exp=6,
     top_n=15,
+    movement_cache=None,
 ):
     """Entry point called from stat.py."""
     try:
@@ -872,6 +878,7 @@ def summarize_roi_importance(
         extra_features_set=extra_features_set,
         n_windows_per_exp=n_windows_per_exp,
         top_n=top_n,
+        movement_cache=movement_cache,
     )
     return analyzer.run()
 
